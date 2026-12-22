@@ -1,0 +1,20 @@
+# Client and market data stay on your computer: this repository is public
+data/**
+!data/*/
+!data/**/.gitkeep
+*.zip
+*.csv
+*.xlsx
+*.parquet
+*.duckdb
+logs/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
+.streamlit/secrets.toml

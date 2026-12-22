@@ -1,0 +1,6 @@
+duckdb>=1.1,<2
+polars>=1.10,<2
+pyarrow>=17
+pandera[polars]>=0.22,<1
+streamlit>=1.40,<2
+pytest>=8,<10
