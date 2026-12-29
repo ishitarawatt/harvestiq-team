@@ -27,6 +27,28 @@ def test_twelve_files_reconcile(folder, tmp_path):
     result = l.load(folder, tmp_path / "out")
     assert result["month"].to_list() == l.EXPECTED_MONTHS
     assert result["rows_in_file"].to_list() == result["rows_loaded"].to_list() == list(range(1, 13))
+    assert result["difference"].to_list() == [0] * 12
+
+
+def test_the_load_log_is_saved_without_personal_data(folder, tmp_path):
+    l.load(folder, tmp_path / "out")
+    text = (tmp_path / "out" / "load_log.csv").read_text()
+    assert len(text.splitlines()) == 13
+    assert "Made Up" not in text and "9000000001" not in text
+
+
+def test_the_client_files_are_not_changed(folder, tmp_path):
+    before = l.checksums(folder)
+    l.load(folder, tmp_path / "out")
+    assert len(before) == 12 and l.checksums(folder) == before
+
+
+def test_a_file_that_changes_during_the_load_stops_it(folder, tmp_path, monkeypatch):
+    seen = iter([{"a.csv": "1"}, {"a.csv": "2"}])
+    monkeypatch.setattr(l, "checksums", lambda folder: next(seen))
+    with pytest.raises(l.LoadError, match="changed on disk"):
+        l.load(folder, tmp_path / "out")
+    assert not (tmp_path / "out" / "raw_patti.parquet").exists()
 
 
 def test_values_are_kept_exactly_as_written(folder, tmp_path):

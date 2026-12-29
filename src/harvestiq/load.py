@@ -4,6 +4,7 @@ Nothing is cleaned here. Every value stays text, so later steps can always be
 checked against what the client wrote. Messages name the file and row, never a person.
 """
 import csv
+import hashlib
 import io
 import re
 import zipfile
@@ -28,6 +29,12 @@ SCHEMA = {"month": pl.String, "file": pl.String, "file_row": pl.Int64, **{name: 
 
 class LoadError(Exception):
     """Loading stopped. The message never contains names or phone numbers."""
+
+
+def checksums(folder: Path = RAW) -> dict[str, str]:
+    """A fingerprint (SHA-256) of every client file on disk. It changes if one byte changes."""
+    paths = [path for path in sorted(folder.iterdir()) if path.suffix.lower() in (".zip", ".csv")]
+    return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
 
 
 def find_files(folder: Path = RAW) -> dict[str, tuple[str, bytes]]:
@@ -75,7 +82,8 @@ def count_rows(contents: bytes) -> int:
 
 
 def load(folder: Path = RAW, out: Path = PROCESSED) -> pl.DataFrame:
-    """Load all files into raw_patti and return one reconciliation line per file."""
+    """Load all files into raw_patti, save a load log and return it (one line per file)."""
+    before = checksums(folder)
     files = find_files(folder)
     raw = pl.concat([read_file(month, name, contents) for month, (name, contents) in files.items()])
 
@@ -85,13 +93,26 @@ def load(folder: Path = RAW, out: Path = PROCESSED) -> pl.DataFrame:
 
     # Count again from the saved table, so the check covers what was really stored.
     stored = dict(duckdb.execute("SELECT file, count(*) FROM read_parquet(?) GROUP BY file", [str(target)]).fetchall())
-    result = pl.DataFrame([
-        {"month": month, "file": name, "rows_in_file": count_rows(contents), "rows_loaded": stored.get(name, 0)}
+    log = pl.DataFrame([
+        {
+            "month": month,
+            "file": name,
+            "rows_in_file": count_rows(contents),
+            "rows_loaded": stored.get(name, 0),
+            "rows_set_aside": 0,  # loading keeps every row; copies and test entries are set aside in the next step
+            "sha256": hashlib.sha256(contents).hexdigest(),
+        }
         for month, (name, contents) in files.items()
-    ])
-    wrong = result.filter(pl.col("rows_in_file") != pl.col("rows_loaded"))
+    ]).with_columns(
+        difference=pl.col("rows_in_file") - pl.col("rows_loaded") - pl.col("rows_set_aside"),
+    )
+    wrong = log.filter(pl.col("difference") != 0)
     if wrong.height:
         target.unlink()
         details = "; ".join(f"{r['file']}: {r['rows_in_file']} in file, {r['rows_loaded']} loaded" for r in wrong.to_dicts())
         raise LoadError(f"Row counts do not reconcile. {details}")
-    return result
+    if checksums(folder) != before:
+        target.unlink()
+        raise LoadError("A client file changed on disk while it was being loaded. Run the load again")
+    log.write_csv(out / "load_log.csv")
+    return log
